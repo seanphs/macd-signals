@@ -6,6 +6,16 @@ prices for about 800 tickers from Yahoo Finance, works out the numbers and the s
 latest year, adds each stock's P/E and PEG from Yahoo, and publishes them to the site. Each visitor keeps their own list of tickers in their own browser.
 There is nothing to install, no login and no cost.
 
+**Today, Portfolio and Worksheet.** The first three tabs are the investment helper
+(`docs/HELPER.md`). **Today** lists what changed: unusual moves, targets and stops reached, review
+dates and upcoming earnings. **Portfolio** shows which holdings move together, which companies you
+own more than once, the sector mix, and returns with dividends compared with SPY. **Worksheet**
+checks each holding against limits you set and gives you a place to record a decision and your
+reasons. Notes stay in your browser; the **Backup** box on **My list** copies them out. None of it
+predicts prices or tells you what to buy or sell.
+
+On the owner's PC, double-click `Open Helper.bat` to try the site before publishing a change.
+
 **Screener.** Besides your own list, the **Screener** tab shows every ticker in the data set
 that fired a signal on the last completed trading day, so you can see where the indicator turned
 on stocks you do not follow yet. It covers the latest day only (the day picker does not apply
@@ -19,7 +29,7 @@ or sell.
 **Holding details.** On the **My list** tab, under the list editor, a **Holding details** table
 lets you record, for each holding, how many shares you own, your average cost per share, the
 date you bought, a sell target and a trailing stop percentage. Every field is optional.
-**Save details** stores them, and the Dashboard then shows a portfolio row (value, day change,
+**Save details** stores them, and the MACD signals tab then shows a portfolio row (value, day change,
 gain since cost, long-term positions), extra columns in the holdings table (**Value**,
 **Weight**, **Gain**, **Target**, **Stop**, **Held** and **vs SPY (1M)**) and a section called
 **Your targets and stops** that lists the holdings whose closing price is close to, or past, the
@@ -37,7 +47,7 @@ as "4 of 6") and a **Median move**, next to what the close did on an ordinary da
 period: the **Any day, lower** and **Any day, higher** rows, the base rate. A hit rate close to
 the base rate means the signal added nothing on that ticker over the past year.
 **Show each signal** opens a list of every signal with its date, the close that day and the
-moves that followed; clicking a date moves the chart to it. On the Dashboard, the holdings table
+moves that followed; clicking a date moves the chart to it. On the MACD signals tab, the holdings table
 gains a **Peak record (10d)** column: the ten-day hit rate of the holding's confirmed PEAK
 signals. Fewer than about 10 signals is too few to judge, and a year of daily data rarely has
 more. All of this describes the past; none of it is a prediction.
@@ -48,9 +58,9 @@ the average close of the last 200 trading days), **RSI under 30 lately** or **RS
 lately** (on at least one of the last 10 trading days), **Heavy volume lately** (at least twice
 the usual number of shares changed hands on one of the last 10 trading days) and **Strong past
 year** or **Weak past year** (its return over the past year, leaving out the latest month, is
-in the top or bottom half of S&P 500 stocks that day). They appear on the Dashboard cards and in
+in the top or bottom half of S&P 500 stocks that day). They appear on the MACD signals tab's cards and in
 a **Conditions** column of the holdings, watchlist and Screener tables. A **Highlight** menu on
-the Dashboard marks the tickers on your list that match a *combination*: a confirmed signal plus
+the MACD signals tab marks the tickers on your list that match a *combination*: a confirmed signal plus
 one or two of these conditions on the same day. On the Screener, a filter for each condition
 and a **Combination** menu that sets them all at once do the same across the whole data set.
 The site's owner tested all ten combinations on ten years of S&P 500 data, and none of them
@@ -63,7 +73,7 @@ year.)
 **P/E and PEG.** For every stock, the nightly job also fetches the **P/E** (price divided by the
 last 12 months' earnings) and the **PEG** (the P/E divided by the yearly earnings growth analysts
 expect) that Yahoo Finance shows on the stock's Statistics page. They appear as **P/E** and
-**PEG** columns in the Dashboard's holdings and watchlist tables and in the Screener (which also
+**PEG** columns in the MACD signals tab's holdings and watchlist tables and in the Screener (which also
 gets a **PEG** filter: under 1, 1.5 or 2), and in the line above each chart. PEG is most useful
 for stocks with a high P/E: a P/E of 40 with 40% expected growth gives the same PEG of 1.0 as a
 P/E of 10 with 10% growth. They are the latest values only, not one per day, so the day picker
@@ -136,7 +146,7 @@ Details worth knowing:
 | `SETUP.md` | Step-by-step setup for the owner. |
 | `docs/SPEC.md` | The technical description the files were built to. |
 | `docs/SCREENER.md` | The same for the Screener tab and `screener.json`. |
-| `docs/HOLDINGS.md` | The same for the Holding details table and the portfolio columns it adds to the Dashboard. |
+| `docs/HOLDINGS.md` | The same for the Holding details table and the portfolio columns it adds to the MACD signals tab. |
 | `docs/TRACKRECORD.md` | The same for the Track record section on the Charts tab and the Peak record column. |
 | `docs/COMBOS.md` | The same for the condition chips, the Highlight menu, the Screener's condition filters and combinations, and the two-year download. |
 | `docs/VALUATION.md` | The same for the P/E and PEG columns, the Screener's PEG filter and where Yahoo's numbers come from. |
@@ -198,7 +208,7 @@ Anyone can open the site address. Nobody needs a GitHub account to view it.
 
 ## Reading the page
 
-- **Dashboard** shows, for the day you pick, the holdings with PEAK signals (the indicator turning
+- **MACD signals** shows, for the day you pick, the holdings with PEAK signals (the indicator turning
   down from a high), the holdings with VALLEY signals (the indicator turning up from a low),
   holdings near their one-year high, a table of all holdings, your watchlist and a timeline of
   recent signals. Each signal has a stage: 1 is an early warning, 2 means the indicator has
@@ -211,22 +221,22 @@ Anyone can open the site address. Nobody needs a GitHub account to view it.
   days to 1 year. Move the mouse over the chart to read the numbers for any day.
 - **Track record** (on the **Charts** tab, under the chart) shows what the close did 5, 10 and
   20 trading days after each of the ticker's past signals, next to what it did on an ordinary
-  day, with a **Show each signal** list; on the Dashboard the holdings table gains a
+  day, with a **Show each signal** list; on the MACD signals tab the holdings table gains a
   **Peak record (10d)** column for confirmed PEAK signals. Both describe the past only.
-- **Conditions** (the small gray chips on the Dashboard cards and in the **Conditions**
+- **Conditions** (the small gray chips on the MACD signals tab's cards and in the **Conditions**
   columns) say where a stock stands on the day shown: above or below its 200-day average, RSI
-  under 30 or over 70 lately, heavy volume lately, a strong or weak past year. The Dashboard's
+  under 30 or over 70 lately, heavy volume lately, a strong or weak past year. The MACD signals tab's
   **Highlight** menu and the Screener's condition filters and **Combination** menu pair them with
   confirmed signals; in the site's ten-year test no combination did better than an ordinary day.
   On the **Charts** tab the thin dashed line on the price panel is the 200-day average.
-- **P/E and PEG** (columns in the Dashboard tables and the Screener, and the line above each
+- **P/E and PEG** (columns in the MACD signals tab tables and the Screener, and the line above each
   chart) are Yahoo Finance's latest values for each stock, as its Statistics page shows them.
   Hover a value for its date. The Screener's **PEG** filter keeps only stocks with a PEG under
   the limit you choose. A dash means Yahoo has none (funds, indexes, companies without
   earnings); "n/m" means earnings or expected growth are at or below zero.
 - **Info** explains every term on the page in plain language. Start there if MACD and RSI are new
   to you.
-- **Holding details** (on the **My list** tab) adds your own numbers to the Dashboard. With
+- **Holding details** (on the **My list** tab) adds your own numbers to the MACD signals tab. With
   shares and cost entered, the holdings table gains **Value** (shares times the day's close),
   **Weight** (that value as a share of all your holdings with shares) and **Gain** (the close
   compared with what you paid). **Target** and **Stop** show how far the close is from the sell

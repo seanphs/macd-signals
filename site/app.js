@@ -19,7 +19,8 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&am
 const SYM_RE = /^[A-Z0-9^=.-]{1,12}$/;           // what a ticker may look like
 const RANGES = [['5D', 5], ['1M', 21], ['3M', 63], ['6M', 126], ['1Y', 250]];
 const STAGE = {1: 'early warning', 2: 'MACD turned', 3: 'CONFIRMED'};
-const TABS = ['dash', 'screen', 'chart', 'info', 'list'];
+// today, port and sheet are drawn by helper.js (docs/HELPER.md); dash is the MACD signals tab.
+const TABS = ['today', 'port', 'sheet', 'dash', 'screen', 'chart', 'info', 'list'];
 const EXAMPLE = {h: ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META'], w: ['SPY', 'QQQ', 'DIA', 'BRK-B', 'JPM', 'VOO']};
 const MAX_INFLIGHT = 8;                           // data files fetched at the same time
 const INDEX_ERROR = 'The data has not been published yet, or the nightly job has not run. See SETUP.md.';
@@ -109,7 +110,7 @@ const S = {
   rangeN: 21,              // bars shown by sparklines, strips, timeline and charts
   chartSym: null,
   chartPending: null,      // a ticker opened from the Screener whose file is still being fetched
-  tab: 'dash',
+  tab: 'today',
   editorNote: '',          // message about the last save (tickers that were ignored)
   loadToken: 0,
   indexDone: false,        // true once data/index.json has been tried (loaded or failed)
@@ -235,7 +236,7 @@ function fillEditor() {
   renderHoldForm();  // the details table has one row per holding, so it follows the list
 }
 function applyLists(l, note, stay) {
-  // stay: keep the current tab (the Screener's "Add to watch" uses this); otherwise go to the Dashboard.
+  // stay: keep the current tab (the Screener's "Add to watch" uses this); otherwise go to Today.
   S.lists = dedupe(l.h, l.w);
   S.listSource = 'edit';
   S.editorNote = note || '';
@@ -243,7 +244,7 @@ function applyLists(l, note, stay) {
   writeHash();
   fillEditor();
   refresh();
-  if (!stay && (S.lists.h.length || S.lists.w.length)) showTab('dash');
+  if (!stay && (S.lists.h.length || S.lists.w.length)) showTab('today');
 }
 function saveFromEditor() {
   const h = parseTokens($('ed-h').value), w = parseTokens($('ed-w').value);
@@ -350,8 +351,10 @@ function renderHoldForm() {
   }).join('');
   $('hold-table').innerHTML = `<table class="plain"><thead><tr><th>Ticker</th>${HOLD_FIELDS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
   renderHoldMsgs();
-  $('bk-out').value = JSON.stringify(S.holdDetails, null, 2);
+  fillBackup();
 }
+// The Backup box holds the holding details plus the worksheet's notes and limits.
+function fillBackup() { $('bk-out').value = JSON.stringify(Object.assign({format: 2, holdings: S.holdDetails}, Helper.backup()), null, 2); }
 function msgsHTML(msgs) { return msgs.map(([kind, text]) => `<div class="msg ${kind}">${esc(text)}</div>`).join(''); }
 function renderHoldMsgs() { $('hold-msgs').innerHTML = msgsHTML(S.holdMsgs); $('bk-msgs').innerHTML = msgsHTML(S.backupMsgs); }
 // "Save details": validate every input, keep what is valid, say what was ignored, redraw the Dashboard.
@@ -379,13 +382,18 @@ function copyBackup() {
 function restoreBackup() {
   let j;
   try { j = JSON.parse($('bk-in').value); } catch (e) { S.backupMsgs = [['warn', 'That is not a backup this page can read. Paste the whole text, from the first { to the last }.']]; renderHoldMsgs(); return; }
-  const {details, notes, ok} = cleanHoldings(j);
+  // Format 2 wraps the details with the worksheet's notes; an older backup is the details alone.
+  const v2 = !!j && typeof j === 'object' && j.format === 2;
+  const {details, notes, ok} = cleanHoldings(v2 ? j.holdings || {} : j);
   if (!ok) { S.backupMsgs = [['warn', 'That is not a backup made by this page.']]; renderHoldMsgs(); return; }
   const syms = Object.keys(details);
   syms.forEach(s => { S.holdDetails[s] = details[s]; });
   if (syms.length) storeHoldings();
+  const back = v2 ? Helper.restore(j) : {notes: 0, rules: false}, sheet = back.notes;
   const msgs = notes.map(t => ['warn', t]);
-  msgs.push(['ok', syms.length ? `Restored details for ${syms.length} ticker${syms.length === 1 ? '' : 's'}: ${syms.join(', ')}.` : 'Nothing to restore: the backup has no valid details.']);
+  if (sheet) msgs.push(['ok', `Restored worksheet notes for ${sheet} ticker${sheet === 1 ? '' : 's'}.`]);
+  if (back.rules) msgs.push(['ok', 'Restored your worksheet limits.']);
+  msgs.push(['ok', syms.length ? `Restored details for ${syms.length} ticker${syms.length === 1 ? '' : 's'}: ${syms.join(', ')}.` : sheet || back.rules ? 'The backup has no share or cost details.' : 'Nothing to restore: the backup has no valid details.']);
   S.backupMsgs = msgs; S.holdMsgs = [];
   renderHoldForm();
   render();
@@ -412,6 +420,12 @@ async function loadIndex() {
     S.index = null; S.indexError = String(e && e.message || e);
   }
   setStatus('');
+}
+// data/profiles.json: sector, earnings date, fund fee and holdings (docs/HELPER.md). Optional: the
+// pages say what is missing when it is not there.
+async function loadProfiles() {
+  if (!S.index) return;
+  try { Helper.setProfiles(await fetchJSON('data/profiles.json?v=' + encodeURIComponent(S.index.generated || ''))); } catch (e) { Helper.setProfiles(null); }
 }
 async function loadFiles(syms) {
   const todo = syms.filter(s => SYM_RE.test(s) && !S.files[s]);
@@ -494,10 +508,7 @@ function row(sym, day) {  // everything the page shows for one ticker on one day
 }
 function hasDir(r, dir) { return r.sigs.some(s => s.dir === dir); }
 // ---- what the viewer's holding details add to a row ----------------------
-function chg1m(f, i) {  // close vs the close 21 bars earlier, percent; null if the file is too short
-  const k = i - MONTH_BARS;
-  return k >= 0 && isNum(f.close[i]) && isNum(f.close[k]) && f.close[k] > 0 ? (f.close[i] / f.close[k] - 1) * 100 : null;
-}
+function chg1m(f, i) { return Helper.calc.back(f, i, MONTH_BARS); }  // the last 21 bars, percent, dividends included
 function spyChg1m(day) { const f = S.files.SPY; if (!f) return null; const i = barIndex(f, day); return i < 0 ? null : chg1m(f, i); }
 // Everything the details for holding r add on the selected day. A field the viewer did not set
 // leaves its derived values null. weight is filled in by renderDash once every value is known.
@@ -604,7 +615,7 @@ function portfolioStats(hold) {
   const items = [
     ['Portfolio value', fmtMoney(value, cur), `${withShares.length} of ${hold.length} holding${hold.length === 1 ? '' : 's'} have shares${mixed ? '; mixed currencies added as plain numbers' : ''}`],
     ['Day change', dayRows.length ? money(dayChg, prevValue > 0 ? dayChg / prevValue * 100 : null) : '–', 'vs the previous trading day'],
-    ['Gain / loss since cost', gainRows.length ? money(gainAbs, costTotal > 0 ? gainAbs / costTotal * 100 : null) : '–', gainRows.length ? `${gainRows.length} of ${withShares.length} with a cost; close vs what you paid` : 'no average cost entered'],
+    ['Gain / loss since cost', gainRows.length ? money(gainAbs, costTotal > 0 ? gainAbs / costTotal * 100 : null) : '–', gainRows.length ? `${gainRows.length} of ${withShares.length} with a cost; close vs what you paid, before dividends` : 'no average cost entered'],
   ];
   if (dated.length) items.push(['Long-term positions', String(longTerm), `of ${dated.length} with a purchase date; held more than one year`]);
   return items.map(([l, v, s]) => `<div class="stat"><div class="label">${l}</div><div class="value money">${v}</div><div class="sub">${s}</div></div>`).join('');
@@ -1534,7 +1545,7 @@ function renderEditor() {
 }
 function fmtGenerated(s) { return String(s || '').replace('T', ' ').replace(/(:\d\d)(\.\d+)?Z$/, '$1 UTC'); }
 function renderFooter() {
-  const tail = 'This page describes what an indicator is doing. It is not financial advice.';
+  const tail = 'This site describes what has happened. It does not predict prices and is not financial advice.';
   if (!S.index) { $('footer').innerHTML = `<p>Prices, P/E and PEG from Yahoo Finance, updated nightly. ${tail}</p>`; return; }
   const ix = S.index;
   const failed = ix.failed && typeof ix.failed === 'object' ? Object.keys(ix.failed).length : 0;
@@ -1563,6 +1574,7 @@ function renderBanner() {
 function render() {
   renderControls();
   renderDash();
+  Helper.render(S.tab);
   if (S.tab === 'screen') renderScreen();
   if (S.tab === 'chart') renderChart();
   renderEditor();
@@ -1570,15 +1582,17 @@ function render() {
   renderBanner();
 }
 function showTab(t) {
-  if (!TABS.includes(t)) t = 'dash';
+  if (!TABS.includes(t)) t = 'today';
   S.tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   TABS.forEach(k => { $('view-' + k).hidden = k !== t; });
   $('hl-wrap').hidden = t !== 'dash';  // the Highlight select only acts on the Dashboard
+  $('rangesel').hidden = ['today', 'port', 'sheet'].includes(t);  // the range has nothing to change there
+  Helper.render(t);
   if (t === 'screen') { renderScreen(); loadScreener(); }
   if (t === 'chart') renderChart();
   if (t === 'list') renderEditor();
-  lsSet('macd-tab', t);
+  lsSet('macd-tab2', t);  // "2": a tab remembered from before Today existed is ignored once
 }
 // Select a trading day; true when the day changed (false for an unknown day or the one already shown).
 function setDay(d) { if (!d || !S.days.includes(d) || d === S.day) return false; S.day = d; render(); return true; }
@@ -1662,14 +1676,17 @@ async function init() {
   const cb = lsGet('macd-combo'); S.combo = comboById(cb) ? cb : null;  // an unknown value means None
   S.screenF = readStoredScreen();
   S.holdDetails = readHoldings();
+  Helper.start({S, esc, fmtClose, symlink, staleBadge, row, position, portfolioStats, listed, loadedListed, known, todayISO, lsGet, lsSet,
+    okSym: s => SYM_RE.test(s), changed: fillBackup});
   initLists();
   fillEditor();
   writeHash();  // the address bar always holds the shareable link
-  const tab = lsGet('macd-tab');
-  showTab(listed().length ? (TABS.includes(tab) ? tab : 'dash') : 'list');
+  const tab = lsGet('macd-tab2');
+  showTab(listed().length ? (TABS.includes(tab) ? tab : 'today') : 'list');
   renderControls(); renderEditor(); renderFooter();
   await loadIndex();
   S.indexDone = true;
+  await loadProfiles();
   if (S.tab === 'screen') loadScreener();  // the Screener was the remembered tab: it waited for index.json
   await refresh();
 }

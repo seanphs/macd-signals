@@ -42,10 +42,12 @@ Standard library only (Python 3.9+). The only network traffic is to Yahoo Financ
 
 Usage:  python -I fetch_data.py [--universe universe.txt] [--out site/data] [--only T1,T2,...]
                                 [--limit N] [--sleep 0.25] [--range 2y] [--no-valuation]
+                                [--no-profiles]
 """
 import argparse
 import collections
 import datetime as dt
+import http.cookiejar
 import json
 import math
 import os
@@ -110,6 +112,24 @@ VAL_DAYS = 31               # a value older than this many days counts as none (
 # no more are asked for that night: every remaining stock keeps the values its previous file had.
 VAL_TIMEOUT = 10
 VAL_TROUBLE_LIMIT = 10
+# Company and fund profiles (docs/HELPER.md): sector, next earnings date, fund fee,
+# largest holdings and sector mix, all in one file, profiles.json. Yahoo's quoteSummary service wants
+# a cookie and a matching "crumb", fetched once per run. The facts change slowly, so a profile is
+# asked for again only when it is PROFILE_DAYS old or its earnings date is near or past. Everything
+# here is extra: on any failure the previous profile is kept and the prices are not affected.
+COOKIE_URL = "https://fc.yahoo.com/"
+CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
+PROFILE_URL = "https://query1.finance.yahoo.com/v10/finance/quoteSummary/{sym}?modules={modules}&crumb={crumb}"
+PROFILE_MODULES = {"stock": "assetProfile,calendarEvents",
+                   "fund": "topHoldings,fundProfile"}
+KINDS = {"EQUITY": "stock", "ETF": "fund", "MUTUALFUND": "fund"}   # Yahoo's instrumentType -> ours
+BROWSER = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Chrome/130.0 Safari/537.36")
+PROFILE_DAYS = 6
+PROFILE_MAX_DAYS = 60       # a profile nobody could refresh for this long is dropped
+PROFILE_TIMEOUT = 10
+PROFILE_TROUBLE_LIMIT = 10  # failures in a row before giving up for the night
+PROFILE_BUDGET = 15 * 60    # seconds the whole profile step may take
 
 
 class YahooBlocked(ValueError):
@@ -432,6 +452,16 @@ def volume_ratio_series(volumes, n=VOL_BARS):
     return out
 
 
+def adjusted_series(adj, closes):
+    """Yahoo's dividend- and split-adjusted closes, for returns that include dividends. The newest
+    adjusted close always equals the close, so a missing last value (the quote-filled bar) is
+    filled from it; any other gap stays None."""
+    out = [v if is_num(v) and v > 0 else None for v in adj]
+    if out and out[-1] is None:
+        out[-1] = closes[-1]
+    return out
+
+
 def build_record(sym, res, fetched_at):
     """Turn one Yahoo result into the dictionary that becomes site/data/<SYM>.json.
 
@@ -459,11 +489,14 @@ def build_record(sym, res, fetched_at):
         "symbol": sym,
         "name": meta.get("shortName") or meta.get("longName") or sym,
         "currency": meta.get("currency"),
+        "type": KINDS.get(meta.get("instrumentType"), "other"),   # stock, fund or other
         "exchange": meta.get("exchangeName"),
         "fetched": fetched_at,
         "stale": False,
         "dates": [d.isoformat() for d in dates],
         "close": rounded(closes, 4),
+        # the same closes with dividends counted in; used for returns only, never for the signals
+        "adj": rounded(adjusted_series(all_adj, all_closes)[start:], 4),
         "macd": rounded(pad + line, 4),
         "signal": rounded(pad + sig, 4),
         "hist": rounded(pad + hist, 4),
@@ -654,12 +687,17 @@ def screener_entry(record, group=DEFAULT_GROUP, stale=False, weak_pct=WEAK_PCT, 
     pct_of_price = round(abs(m) / close * 100, 2)
     highest = max(c for c in closes if c is not None)
 
+    # Returns count dividends (the adjusted closes); a file from before they existed uses the close.
+    adj = record.get("adj")
+    if not isinstance(adj, list) or len(adj) != len(dates):
+        adj = closes
+
     def change(bars_back):
-        # close today against the close `bars_back` trading days earlier, in percent.
+        # today against `bars_back` trading days earlier, dividends included, in percent.
         # "+ 0.0" turns a rounded -0.0 into 0.0 so the page never prints "-0.0%".
-        if len(closes) <= bars_back or closes[-1 - bars_back] in (None, 0):
+        if len(adj) <= bars_back or adj[-1] is None or adj[-1 - bars_back] in (None, 0):
             return None
-        return round((close / closes[-1 - bars_back] - 1) * 100, 1) + 0.0
+        return round((adj[-1] / adj[-1 - bars_back] - 1) * 100, 1) + 0.0
 
     events = record.get("events") or {}
     val = record.get("val") if isinstance(record.get("val"), dict) else {}
@@ -742,6 +780,159 @@ def build_screener(out, tickers, groups, params, generated, last_bar, mom_median
     }, left_out
 
 
+# ---------------------------------------------------------------- profiles.json (docs/HELPER.md)
+
+def raw(node, *path):
+    """The number at node[path...]["raw"] (or the plain number there); None when missing."""
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node = node.get("raw")
+    return node if is_num(node) else None
+
+
+def is_day(text):
+    try:
+        return isinstance(text, str) and len(text) == 10 and bool(dt.date.fromisoformat(text))
+    except ValueError:
+        return False
+
+
+def fill_gaps(new, old, today):
+    """Yahoo sometimes answers with a part left out. Keep the previous value of anything that came
+    back empty, except an earnings date that has passed."""
+    if isinstance(old, dict) and old.get("kind") == new["kind"]:
+        for key, value in new.items():
+            past = key == "earn" and not (old.get(key) and is_day(old[key].get("date")) and old[key]["date"] >= today)
+            if value in (None, [], {}) and old.get(key) and not past:
+                new[key] = old[key]
+    return new
+
+
+def percent(value, places=2):
+    return None if value is None else round(value * 100, places) + 0.0
+
+
+def parse_profile(result, kind, today):
+    """The small profile object the page reads, from one quoteSummary result.
+
+    stock: sector, industry, earn ({"date", "est"}: the next report on or after `today`).
+    fund: category, fee, bonds (percent of the fund in bonds and cash), top (its largest
+    holdings as [symbol, name, percent]) and sectors ({name: percent of its stocks}).
+    """
+    out = {"kind": kind, "asof": today}
+    if kind == "stock":
+        about = result.get("assetProfile") or {}
+        earnings = (result.get("calendarEvents") or {}).get("earnings") or {}
+        out["sector"], out["industry"] = about.get("sector") or None, about.get("industry") or None
+        days = sorted(d["fmt"] for d in earnings.get("earningsDate") or []
+                      if isinstance(d, dict) and is_day(d.get("fmt")) and d["fmt"] >= today)
+        out["earn"] = {"date": days[0], "est": bool(earnings.get("isEarningsDateEstimate"))} if days else None
+        return out
+    fund, top = result.get("fundProfile") or {}, result.get("topHoldings") or {}
+    out["category"] = fund.get("categoryName") or None
+    out["fee"] = percent(raw(fund, "feesExpensesInvestment", "annualReportExpenseRatio"))
+    parts = [raw(top, "bondPosition"), raw(top, "cashPosition")]
+    out["bonds"] = percent(sum(p for p in parts if p is not None), 1) if any(p is not None for p in parts) else None
+    out["top"] = [[h["symbol"], h.get("holdingName") or h["symbol"], percent(raw(h, "holdingPercent"))]
+                  for h in top.get("holdings") or [] if isinstance(h, dict) and h.get("symbol")
+                  and raw(h, "holdingPercent") is not None]
+    out["sectors"] = {name: percent(raw(entry, name), 1) for entry in top.get("sectorWeightings") or []
+                      if isinstance(entry, dict) for name in entry if raw(entry, name)}
+    return out
+
+
+def yahoo_session():
+    """(opener, crumb): a cookie-keeping opener and the crumb Yahoo ties to that cookie."""
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    opener.addheaders = [("User-Agent", BROWSER)]
+    try:
+        opener.open(COOKIE_URL, timeout=PROFILE_TIMEOUT).close()
+    except urllib.error.HTTPError:
+        pass   # this address answers 404 and still sets the cookie
+    with opener.open(CRUMB_URL, timeout=PROFILE_TIMEOUT) as resp:
+        crumb = resp.read().decode("utf-8", "replace").strip()
+    if not crumb or len(crumb) > 40 or "<" in crumb or " " in crumb:
+        raise YahooBlocked("Yahoo gave no crumb (blocked or unavailable)")
+    return opener, crumb
+
+
+def fetch_profile(sym, kind, session, today):
+    opener, crumb = session
+    url = PROFILE_URL.format(sym=urllib.parse.quote(sym, safe=""), modules=PROFILE_MODULES[kind],
+                             crumb=urllib.parse.quote(crumb, safe=""))
+    with opener.open(url, timeout=PROFILE_TIMEOUT) as resp:
+        try:
+            data = json.load(resp)
+        except json.JSONDecodeError:
+            raise YahooBlocked("Yahoo did not return data (blocked or unavailable)") from None
+    results = (data.get("quoteSummary") or {}).get("result") if isinstance(data, dict) else None
+    if not results:
+        raise ValueError("Yahoo returned no profile")
+    return parse_profile(results[0], kind, today)
+
+
+def profile_due(profile, today):
+    """True when a stored profile should be asked for again."""
+    if not isinstance(profile, dict) or not is_day(profile.get("asof")):
+        return True
+    now = dt.date.fromisoformat(today)
+    if (now - dt.date.fromisoformat(profile["asof"])).days >= PROFILE_DAYS:
+        return True
+    earn = profile.get("earn")
+    if profile["asof"] == today or not earn:
+        return False
+    if not is_day(earn.get("date")):
+        return True
+    return (dt.date.fromisoformat(earn["date"]) - now).days <= 7   # near: dates get confirmed or moved
+
+
+def update_profiles(out, tickers, sleep, fetch=True):
+    """Refresh profiles.json for the stocks and funds in `tickers`; returns a one-line summary."""
+    today = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    path = Path(out) / "profiles.json"
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))["tickers"]
+    except Exception:
+        old = {}
+    oldest = (dt.date.fromisoformat(today) - dt.timedelta(days=PROFILE_MAX_DAYS)).isoformat()
+    kept = {s: p for s, p in old.items() if isinstance(p, dict) and str(p.get("asof")) >= oldest}
+    counts, trouble, started = collections.Counter(), 0, time.time()
+    todo = []
+    for sym in tickers:
+        try:
+            kind = json.loads((Path(out) / f"{sym}.json").read_text(encoding="utf-8")).get("type")
+        except Exception:
+            kind = None
+        if kind in PROFILE_MODULES and profile_due(kept.get(sym), today):
+            todo.append((sym, kind))
+    todo.sort(key=lambda t: (kept.get(t[0]) or {}).get("asof") or "")   # never fetched first, then oldest
+    session = None
+    if fetch and todo:
+        try:
+            session = yahoo_session()
+        except Exception as e:
+            print(f"  profiles: no Yahoo session ({describe(e)}); keeping the previous ones", flush=True)
+    for sym, kind in todo if session else []:
+        if trouble >= PROFILE_TROUBLE_LIMIT or time.time() - started > PROFILE_BUDGET:
+            counts["not asked"] += 1
+            continue
+        try:
+            kept[sym] = fill_gaps(fetch_profile(sym, kind, session, today), kept.get(sym), today)
+            counts["fetched"] += 1
+            trouble = 0
+        except Exception as e:
+            counts["failed"] += 1
+            if looks_like_outage(e):
+                trouble += 1
+            print(f"  {sym}: profile not fetched ({describe(e)})", flush=True)
+        time.sleep(sleep)
+    if kept:   # with nothing to show, no file: the page then says the details are not available
+        write_json(path, {"generated": now_utc(), "tickers": kept})
+    return (f"profiles: {len(kept)} on file, " +
+            (", ".join(f"{k} {n}" for k, n in sorted(counts.items())) or "none fetched"))
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -760,6 +951,9 @@ def main(argv=None):
     ap.add_argument("--no-valuation", action="store_true",
                     help="do not ask Yahoo for P/E and PEG; each stock keeps the values its previous "
                          "file had (docs/VALUATION.md)")
+    ap.add_argument("--no-profiles", action="store_true",
+                    help="do not ask Yahoo for company and fund profiles; keep the previous ones "
+                         "(docs/HELPER.md)")
     args = ap.parse_args(argv)
     started = time.time()
 
@@ -904,6 +1098,12 @@ def main(argv=None):
         print(f"screener: {len(screener['tickers'])} tickers, {left_out} left out", flush=True)
     except Exception as e:
         print(f"screener.json was not written: {describe(e)}", flush=True)
+
+    try:
+        print(update_profiles(out, tickers, args.sleep, fetch=not args.no_profiles and not out_of_time),
+              flush=True)
+    except Exception as e:
+        print(f"profiles.json was not updated: {describe(e)}", flush=True)
 
     write_json(out / "index.json", {
         "generated": generated,
