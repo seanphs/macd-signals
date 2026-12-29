@@ -330,3 +330,11 @@ table.plain th.num { text-align: right; } td.wrapcell { white-space: normal; min
 .impfile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 12px; }
 .impfile input { display: block; margin: 4px 0 6px; font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); width: min(100%, 320px); }
 #imp-preview .scroll { max-height: 420px; overflow: auto; }
+
+/* Journal */
+.jr-in { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; } .jr-in label, .jr-long { font-size: 12px; color: var(--text-2); display: block; }
+.jr-in input, .jr-in select, .jr-long textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 3px; font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+#jr-sym { text-transform: uppercase; } .jr-long { margin-top: 10px; } .jr-act { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.jr-draft { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.jr-why { white-space: pre-wrap; overflow-wrap: anywhere; } #jr-sum { margin: 18px 0; }
+@media (max-width: 640px) { .jr-in { grid-template-columns: 1fr 1fr; } }

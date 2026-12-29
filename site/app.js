@@ -20,7 +20,7 @@ const SYM_RE = /^[A-Z0-9^=.-]{1,12}$/;           // what a ticker may look like
 const RANGES = [['5D', 5], ['1M', 21], ['3M', 63], ['6M', 126], ['1Y', 250]];
 const STAGE = {1: 'early warning', 2: 'MACD turned', 3: 'CONFIRMED'};
 // today, port and sheet are drawn by helper.js (docs/HELPER.md); dash is the MACD signals tab.
-const TABS = ['today', 'port', 'sheet', 'dash', 'screen', 'chart', 'info', 'list'];
+const TABS = ['today', 'port', 'sheet', 'journal', 'dash', 'screen', 'chart', 'info', 'list'];
 const EXAMPLE = {h: ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META'], w: ['SPY', 'QQQ', 'DIA', 'BRK-B', 'JPM', 'VOO']};
 const MAX_INFLIGHT = 8;                           // data files fetched at the same time
 const INDEX_ERROR = 'The data has not been published yet, or the nightly job has not run. See SETUP.md.';
@@ -354,7 +354,7 @@ function renderHoldForm() {
   fillBackup();
 }
 // The Backup box holds the holding details plus the worksheet's notes and limits.
-function fillBackup() { $('bk-out').value = JSON.stringify(Object.assign({format: 2, holdings: S.holdDetails, accounts: readAccounts()}, Helper.backup()), null, 2); }
+function fillBackup() { $('bk-out').value = JSON.stringify(Object.assign({format: 2, holdings: S.holdDetails, accounts: readAccounts(), journal: Journal.backup()}, Helper.backup()), null, 2); }
 function msgsHTML(msgs) { return msgs.map(([kind, text]) => `<div class="msg ${kind}">${esc(text)}</div>`).join(''); }
 function renderHoldMsgs() { $('hold-msgs').innerHTML = msgsHTML(S.holdMsgs); $('bk-msgs').innerHTML = msgsHTML(S.backupMsgs); }
 // "Save details": validate every input, keep what is valid, say what was ignored, redraw the Dashboard.
@@ -392,9 +392,11 @@ function restoreBackup() {
   if (v2 && j.accounts) lsSet('macd-accounts', JSON.stringify(Object.assign(readAccounts(), Import.clean(j.accounts, s => SYM_RE.test(s)))));
   const back = v2 ? Helper.restore(j) : {notes: 0, rules: false}, sheet = back.notes;
   const msgs = notes.map(t => ['warn', t]);
+  const entries = v2 ? Journal.restore(j.journal) : 0;
+  if (entries) { msgs.push(['ok', `Restored ${entries} journal entr${entries === 1 ? 'y' : 'ies'}.`]); refresh(); }
   if (sheet) msgs.push(['ok', `Restored worksheet notes for ${sheet} ticker${sheet === 1 ? '' : 's'}.`]);
   if (back.rules) msgs.push(['ok', 'Restored your worksheet limits.']);
-  msgs.push(['ok', syms.length ? `Restored details for ${syms.length} ticker${syms.length === 1 ? '' : 's'}: ${syms.join(', ')}.` : sheet || back.rules ? 'The backup has no share or cost details.' : 'Nothing to restore: the backup has no valid details.']);
+  msgs.push(['ok', syms.length ? `Restored details for ${syms.length} ticker${syms.length === 1 ? '' : 's'}: ${syms.join(', ')}.` : sheet || back.rules || entries ? 'The backup has no share or cost details.' : 'Nothing to restore: the backup has no valid details.']);
   S.backupMsgs = msgs; S.holdMsgs = [];
   renderHoldForm();
   render();
@@ -450,7 +452,7 @@ function renderImport() {
 }
 function closeImport() { imp = []; $('imp-file').value = ''; $('imp-preview').innerHTML = ''; }
 function applyImport() {
-  const {good, clash, plan} = importPlan();
+  const {good, saved, clash, plan} = importPlan();
   if (!good.length || clash) return;
   const gone = plan.changes.filter(c => c.kind === 'gone').map(c => c.sym), added = plan.changes.filter(c => c.kind === 'new').map(c => c.sym);
   plan.changes.forEach(c => {
@@ -461,11 +463,14 @@ function applyImport() {
   });
   storeHoldings();
   lsSet('macd-accounts', JSON.stringify(plan.accounts));
+  const fresh = {}; good.forEach(x => { fresh[x.label] = plan.accounts[x.label]; });
+  const drafts = Journal.addDrafts(saved, fresh);
   S.holdMsgs = []; S.backupMsgs = [];
   closeImport();
   applyLists({h: S.lists.h.filter(s => !gone.includes(s)).concat(added), w: S.lists.w}, '', true);
   const listChanged = gone.length || added.length;
   $('imp-msgs').innerHTML = msgsHTML([['ok', `Holdings updated.${added.length ? ' Added: ' + added.join(', ') + '.' : ''}${gone.length ? ' Removed: ' + gone.join(', ') + '.' : ''}`]]
+    .concat(drafts ? [['ok', `${drafts} trade${drafts === 1 ? '' : 's'} added to the Journal tab to finish: add the day and your reason, or discard.`]] : [])
     .concat(listChanged ? [['ok', 'If you get the morning Discord message, its list is separate: press Copy link above and paste it into the MY_LIST secret on GitHub.']] : []));
 }
 
@@ -522,7 +527,7 @@ async function refresh() {
   if (S.index) {
     // SPY comes along whenever the data set has it: the holdings table compares each holding's
     // one-month change with it. It is not a listed ticker unless the viewer lists it.
-    const need = knownListed().concat(known('SPY') ? ['SPY'] : []).filter(s => !S.files[s]);
+    const need = [...new Set(knownListed().concat(['SPY'], Journal.syms()))].filter(s => known(s) && !S.files[s]);   // the journal follows tickers that were sold, and VOO
     if (need.length) {
       setStatus(`Loading data for ${need.length} ticker${need.length > 1 ? 's' : ''}…`);
       $('dash-msg').hidden = true; $('dash-body').hidden = true;
@@ -532,6 +537,7 @@ async function refresh() {
   }
   setStatus('');  // always: a newer refresh with nothing to fetch must clear an older "Loading…"
   buildDays();
+  Journal.checkpoint();
   render();
 }
 
@@ -1645,6 +1651,7 @@ function render() {
   renderControls();
   renderDash();
   Helper.render(S.tab);
+  if (S.tab === 'journal') Journal.render();
   if (S.tab === 'screen') renderScreen();
   if (S.tab === 'chart') renderChart();
   renderEditor();
@@ -1657,8 +1664,9 @@ function showTab(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   TABS.forEach(k => { $('view-' + k).hidden = k !== t; });
   $('hl-wrap').hidden = t !== 'dash';  // the Highlight select only acts on the Dashboard
-  $('rangesel').hidden = ['today', 'port', 'sheet'].includes(t);  // the range has nothing to change there
+  $('rangesel').hidden = ['today', 'port', 'sheet', 'journal'].includes(t);  // the range has nothing to change there
   Helper.render(t);
+  if (t === 'journal') Journal.render();
   if (t === 'screen') { renderScreen(); loadScreener(); }
   if (t === 'chart') renderChart();
   if (t === 'list') renderEditor();
@@ -1751,6 +1759,7 @@ async function init() {
   S.holdDetails = readHoldings();
   Helper.start({S, esc, fmtClose, symlink, staleBadge, row, position, portfolioStats, listed, loadedListed, known, todayISO, lsGet, lsSet,
     okSym: s => SYM_RE.test(s), changed: fillBackup});
+  Journal.start({S, esc, norm, symlink, known, todayISO, lsGet, lsSet, loadFiles, okSym: s => SYM_RE.test(s), changed: fillBackup});
   initLists();
   fillEditor();
   writeHash();  // the address bar always holds the shareable link

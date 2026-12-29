@@ -37,6 +37,7 @@
   <button data-tab="today" class="on">Today</button>
   <button data-tab="port">Portfolio</button>
   <button data-tab="sheet">Worksheet</button>
+  <button data-tab="journal">Journal</button>
   <button data-tab="dash">MACD signals</button>
   <button data-tab="screen">Screener</button>
   <button data-tab="chart">Charts</button>
@@ -74,6 +75,24 @@
 <div class="ws-counts" id="ws-counts"></div>
 <div id="ws-list"></div>
 </div>
+</div>
+
+<div id="view-journal" hidden>
+<div class="notice"><p>Write down each choice and why you made it. The page then compares it with putting the same money in VOO, an S&amp;P 500 fund, from that day on, dividends included. For a sale it assumes the money went into VOO. This shows how past choices turned out, not what to do next.</p></div>
+<form id="jr-form" class="ws">
+  <div class="jr-in">
+    <label>Choice<select id="jr-act"></select></label>
+    <label>Ticker<input type="text" id="jr-sym" maxlength="12" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+    <label>Day<input type="date" id="jr-on"></label>
+    <label>Shares (optional)<input type="text" id="jr-shares" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <label class="jr-long">Why<textarea id="jr-why" rows="2" maxlength="1000" placeholder="What you expect, and what would prove you wrong"></textarea></label>
+  <div class="jr-act"><button type="submit" id="jr-save" class="primary">Add entry</button><button type="button" id="jr-cancel" hidden>Cancel</button><span class="err" id="jr-msg" role="status"></span></div>
+</form>
+<div id="jr-drafts"></div>
+<div id="jr-sum"></div>
+<div id="jr-list"></div>
+<p class="sub">Entries stay in this browser. The backup on My list includes them.</p>
 </div>
 
 <div id="view-dash" hidden>
@@ -383,7 +402,7 @@
   <div class="hint">Targets and stops are your own numbers; the page only measures how far each price is from them.</div>
   <div class="backup">
     <h3>Backup</h3>
-    <p class="hint">Your details and worksheet notes stay in this browser, so clearing its data erases them. To move them to another device, copy this backup there and restore it; the shareable link never contains them.</p>
+    <p class="hint">Your details, worksheet notes and journal stay in this browser, so clearing its data erases them. To move them to another device, copy this backup there and restore it; the shareable link never contains them.</p>
     <label for="bk-out">Your current details</label>
     <textarea id="bk-out" readonly spellcheck="false"></textarea>
     <div class="actions">
@@ -404,6 +423,7 @@
 </div>
 <script src="helper.js"></script>
 <script src="import.js"></script>
+<script src="journal.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

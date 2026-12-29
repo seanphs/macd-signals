@@ -258,6 +258,14 @@ or gone, and changes nothing until you press **Update my holdings**. The file st
 Use the same account name each time. You can still type any number yourself under **Holding details**.
 Broker files contain account numbers: do not upload them to GitHub, and delete them when done.
 
+## The journal
+
+The **Journal** tab is for writing down what you bought, sold, kept or passed on, and why. It then
+compares each choice with VOO from that day on, dividends included, and counts how often you did
+better once a choice is a month old. After your second broker file, trades it finds are listed there for you to
+finish. Entries stay in your browser: copy the backup on **My list** now and then, and open the
+site at least a few times a year so older entries keep being measured.
+
 ## The Discord message
 
 After each nightly update the job can post a short summary with a link to the dashboard. It also
