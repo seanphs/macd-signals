@@ -250,6 +250,30 @@ Anyone can open the site address. Nobody needs a GitHub account to view it.
 A signal is an observation about a chart pattern. It is not a prediction and not a
 recommendation.
 
+## Keeping your holdings up to date
+
+On **My list**, under **Update from your broker**, choose the positions file you downloaded from
+Fidelity, E*TRADE or another broker (several at once is fine). The page shows what is new, changed
+or gone, and changes nothing until you press **Update my holdings**. The file stays on your device.
+Use the same account name each time. You can still type any number yourself under **Holding details**.
+Broker files contain account numbers: do not upload them to GitHub, and delete them when done.
+
+## The Discord message
+
+After each nightly update the job can post a short summary with a link to the dashboard. It also
+says so when the update failed. To turn it on:
+
+1. In Discord: the channel's settings (gear), **Integrations**, **Webhooks**, **New Webhook**, **Copy
+   Webhook URL**.
+2. On GitHub: the repository's **Settings**, **Secrets and variables**, **Actions**, **New repository
+   secret**. Name `DISCORD_WEBHOOK_URL`, value: the address you copied.
+3. On the site: **Copy link**. Add a second secret named `MY_LIST` and paste the link as its value.
+
+Secrets are hidden, even though the repository is public. When you buy or sell something new,
+repeat step 3. Everyone in the Discord channel sees the tickers; share counts and dollar amounts
+are never in the message. The link opens the dashboard with whatever list that browser has saved.
+On a phone, open your copied link once and press **Save list**.
+
 ## Troubleshooting
 
 Open the **Actions** tab first. The latest run is at the top. A green check mark means the run

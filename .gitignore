@@ -5,3 +5,7 @@ site/data/
 
 # Python's own temporary files.
 __pycache__/
+
+# Files downloaded from a broker. They hold account numbers, so they must never be uploaded.
+*.csv
+.Rhistory

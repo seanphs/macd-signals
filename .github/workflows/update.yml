@@ -203,3 +203,31 @@ jobs:
       - name: Publish
         id: deployment
         uses: actions/deploy-pages@v5
+
+  # The morning Discord message (notify.py). It does nothing until the DISCORD_WEBHOOK_URL
+  # secret exists; see "The Discord message" in README.md. It also runs when the update failed,
+  # to say so. It never prints the list or the message, because this log is public.
+  notify:
+    name: Send the Discord message
+    needs: [build, deploy]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Get a copy of the repository
+        uses: actions/checkout@v7
+
+      - name: Get the data files this run just saved
+        uses: actions/cache/restore@v6
+        with:
+          path: site/data
+          key: prices-${{ github.run_id }}
+
+      - name: Send the message
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          MY_LIST: ${{ secrets.MY_LIST }}
+          PUBLISHED: ${{ needs.deploy.result }}
+        run: python3 notify.py

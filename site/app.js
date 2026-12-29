@@ -354,7 +354,7 @@ function renderHoldForm() {
   fillBackup();
 }
 // The Backup box holds the holding details plus the worksheet's notes and limits.
-function fillBackup() { $('bk-out').value = JSON.stringify(Object.assign({format: 2, holdings: S.holdDetails}, Helper.backup()), null, 2); }
+function fillBackup() { $('bk-out').value = JSON.stringify(Object.assign({format: 2, holdings: S.holdDetails, accounts: readAccounts()}, Helper.backup()), null, 2); }
 function msgsHTML(msgs) { return msgs.map(([kind, text]) => `<div class="msg ${kind}">${esc(text)}</div>`).join(''); }
 function renderHoldMsgs() { $('hold-msgs').innerHTML = msgsHTML(S.holdMsgs); $('bk-msgs').innerHTML = msgsHTML(S.backupMsgs); }
 // "Save details": validate every input, keep what is valid, say what was ignored, redraw the Dashboard.
@@ -389,6 +389,7 @@ function restoreBackup() {
   const syms = Object.keys(details);
   syms.forEach(s => { S.holdDetails[s] = details[s]; });
   if (syms.length) storeHoldings();
+  if (v2 && j.accounts) lsSet('macd-accounts', JSON.stringify(Object.assign(readAccounts(), Import.clean(j.accounts, s => SYM_RE.test(s)))));
   const back = v2 ? Helper.restore(j) : {notes: 0, rules: false}, sheet = back.notes;
   const msgs = notes.map(t => ['warn', t]);
   if (sheet) msgs.push(['ok', `Restored worksheet notes for ${sheet} ticker${sheet === 1 ? '' : 's'}.`]);
@@ -397,6 +398,75 @@ function restoreBackup() {
   S.backupMsgs = msgs; S.holdMsgs = [];
   renderHoldForm();
   render();
+}
+
+// ---- positions files from a broker (docs/IMPORT.md) ----------------------
+// localStorage "macd-accounts" remembers what each account held at its last update, so loading one
+// broker's file does not wipe the other's shares, and a ticker missing from the new file is noticed.
+let imp = [];  // the files being previewed: {file, label, res}
+function readAccounts() { try { return Import.clean(JSON.parse(lsGet('macd-accounts') || 'null'), s => SYM_RE.test(s)); } catch (e) { return {}; } }
+async function chooseFiles(files) {
+  const read = await Promise.all([...files].map(async f => {
+    try { return {file: f.name, res: Import.parse(await f.text())}; } catch (e) { return {file: f.name, res: {error: 'The file could not be read.'}}; }
+  }));
+  const used = {};
+  imp = read.map(x => {
+    if (x.res.error) return x;
+    const n = used[x.res.broker] = (used[x.res.broker] || 0) + 1;
+    return Object.assign(x, {label: x.res.broker + (n > 1 ? ' ' + n : '')});
+  });
+  $('imp-msgs').innerHTML = '';
+  renderImport();
+}
+function importPlan() {
+  const good = imp.filter(x => !x.res.error), fresh = {};
+  good.forEach(x => {
+    const pos = {}; x.res.rows.forEach(r => { pos[r.sym] = {shares: r.shares, cost: r.cost}; });
+    fresh[x.label] = {date: todayISO(), pos};
+  });
+  const saved = readAccounts();
+  return {good, saved, clash: good.some(x => !x.label) || Object.keys(fresh).length < good.length, plan: Import.plan(saved, fresh, S.lists.h, S.holdDetails)};
+}
+function renderImport() {
+  if (!imp.length) { $('imp-preview').innerHTML = ''; return; }
+  const {good, saved, clash, plan} = importPlan(), n = k => plan.changes.filter(c => c.kind === k).length;
+  const files = imp.map((x, i) => {
+    if (x.res.error) return `<div class="msg warn"><b>${esc(x.file)}</b>: ${esc(x.res.error)}</div>`;
+    const c = x.res.cols, prev = saved[x.label], twice = x.res.rows.filter(r => r.times > 1).map(r => r.sym);
+    return `<div class="impfile"><label>Account name <span>for ${esc(x.file)}</span><input type="text" maxlength="40" data-imp="${i}" value="${esc(x.label)}" list="imp-names"></label>
+      <div class="sub">${x.res.rows.length} holdings. Shares come from "${esc(c.shares)}"; cost ${c.cost ? `from "${esc(c.cost)}"` : 'is not in this file'}. ${prev ? `Replaces what ${esc(x.label)} held${prev.date ? ' on ' + esc(prev.date) : ''}.` : 'First time for this account name.'}</div>
+      ${twice.length ? `<div class="sub">Listed more than once and added together: ${esc(twice.join(', '))}.</div>` : ''}
+      ${x.res.skipped.length ? `<div class="sub">Left out: ${esc(x.res.skipped.map(s => `${s[0]} (${s[1]})`).join(', '))}.</div>` : ''}</div>`;
+  }).join('');
+  const word = {new: 'New', changed: 'Changed', gone: 'Not in the file: remove', same: 'No change'}, order = ['gone', 'new', 'changed', 'same'];
+  const rows = plan.changes.slice().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).map(c =>
+    `<tr><td><b>${esc(c.sym)}</b>${known(c.sym) || !S.index ? '' : ' <span class="sub">(no price data on this site)</span>'}</td><td>${word[c.kind]}</td><td class="num">${fmtPlain(c.from) || '–'}</td><td class="num">${c.kind === 'gone' ? '0' : fmtPlain(c.shares)}</td><td class="num">${fmtPlain(c.fromCost) || '–'}</td><td class="num">${fmtPlain(c.cost) || '–'}</td></tr>`).join('');
+  $('imp-preview').innerHTML = `${files}<datalist id="imp-names">${Object.keys(saved).map(l => `<option value="${esc(l)}">`).join('')}</datalist>` + (!good.length ? '' : `
+    <div class="hint">Use the same account name every time, so the next file replaces the right one. With two accounts at one broker, give each its own name.</div>
+    ${clash ? '<div class="msg warn">Each file needs its own account name.</div>' : `<p><b>${n('new')} new, ${n('changed')} changed, ${n('gone')} removed, ${n('same')} the same.</b></p>
+    <div class="scroll"><table class="plain"><thead><tr><th>Ticker</th><th>What happens</th><th class="num">Shares now</th><th class="num">Shares after</th><th class="num">Cost now</th><th class="num">Cost after</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${plan.untouched.length ? `<div class="hint">On your list but in no broker file, so left as they are: ${esc(plan.untouched.join(', '))}. If you sold one, take it out of the Holdings box above.</div>` : ''}`}
+    <div class="actions"><button id="imp-apply" class="primary"${clash ? ' disabled' : ''}>Update my holdings</button><button id="imp-cancel">Cancel</button></div>`);
+}
+function closeImport() { imp = []; $('imp-file').value = ''; $('imp-preview').innerHTML = ''; }
+function applyImport() {
+  const {good, clash, plan} = importPlan();
+  if (!good.length || clash) return;
+  const gone = plan.changes.filter(c => c.kind === 'gone').map(c => c.sym), added = plan.changes.filter(c => c.kind === 'new').map(c => c.sym);
+  plan.changes.forEach(c => {
+    const d = Object.assign({}, S.holdDetails[c.sym]);
+    if (c.kind === 'gone') { delete d.shares; delete d.cost; delete d.date; }  // a target or stop is kept in case it is bought again
+    else { d.shares = c.shares; if (isNum(c.cost)) d.cost = c.cost; }
+    if (Object.keys(d).length) S.holdDetails[c.sym] = d; else delete S.holdDetails[c.sym];
+  });
+  storeHoldings();
+  lsSet('macd-accounts', JSON.stringify(plan.accounts));
+  S.holdMsgs = []; S.backupMsgs = [];
+  closeImport();
+  applyLists({h: S.lists.h.filter(s => !gone.includes(s)).concat(added), w: S.lists.w}, '', true);
+  const listChanged = gone.length || added.length;
+  $('imp-msgs').innerHTML = msgsHTML([['ok', `Holdings updated.${added.length ? ' Added: ' + added.join(', ') + '.' : ''}${gone.length ? ' Removed: ' + gone.join(', ') + '.' : ''}`]]
+    .concat(listChanged ? [['ok', 'If you get the morning Discord message, its list is separate: press Copy link above and paste it into the MY_LIST secret on GitHub.']] : []));
 }
 
 // ---- data loading --------------------------------------------------------
@@ -1657,6 +1727,9 @@ $('hold-save').addEventListener('click', saveHoldForm);
 $('hold-table').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.closest('.hold-in')) { e.preventDefault(); saveHoldForm(); } });
 $('bk-copy').addEventListener('click', copyBackup);
 $('bk-restore').addEventListener('click', restoreBackup);
+$('imp-file').addEventListener('change', e => { if (e.target.files.length) chooseFiles(e.target.files); });
+$('imp-preview').addEventListener('click', e => { if (e.target.id === 'imp-apply') applyImport(); else if (e.target.id === 'imp-cancel') closeImport(); });
+$('imp-preview').addEventListener('change', e => { if (e.target.dataset.imp) { imp[+e.target.dataset.imp].label = e.target.value.trim(); renderImport(); } });
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.tab === 'chart') renderChart(); }, 150); });
 window.addEventListener('hashchange', () => {
   const l = readHash();

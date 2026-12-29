@@ -356,6 +356,22 @@
   <div id="ed-msgs"></div>
 </div>
 
+<div class="editor" id="imp-sec">
+  <h2>Update from your broker <span class="note">load the positions file you download from Fidelity, E*TRADE or another broker, instead of typing.</span></h2>
+  <details class="hint"><summary>How to download the file</summary>
+    <p><b>Fidelity</b> (on a computer): Accounts &amp; Trade, Portfolio, the Positions tab, then the download icon or the three-dot menu above the table.</p>
+    <p><b>E*TRADE</b> (on a computer): Accounts, Portfolio, then the download icon above the table. Each account is a separate file, so download one per account.</p>
+    <p>The brokers move these buttons now and then. You want positions (what you hold now), not history or statements, as a CSV file.</p>
+  </details>
+  <div class="actions">
+    <label for="imp-file">Positions files <span>(you can pick several at once)</span></label>
+    <input type="file" id="imp-file" accept=".csv,.txt,text/csv" multiple>
+  </div>
+  <div id="imp-preview"></div>
+  <div id="imp-msgs" role="status"></div>
+  <div class="hint">The file is read on this device and is not sent anywhere. Only tickers, share counts and average cost are kept, never account numbers. Nothing changes until you press Update my holdings.</div>
+</div>
+
 <div class="editor" id="hold-sec" hidden>
   <h2>Holding details <span class="note">optional: shares, average cost, purchase date and the price levels you personally care about, per holding. Every box can be left empty.</span></h2>
   <div class="scroll" id="hold-table"></div>
@@ -387,6 +403,7 @@
 <footer id="footer"></footer>
 </div>
 <script src="helper.js"></script>
+<script src="import.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
