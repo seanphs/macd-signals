@@ -840,3 +840,8 @@ HNGE
 ## Added by the owner
 # Put one ticker per line below this note (for example VTR, or BRK-B for class shares).
 # The nightly run picks up new lines automatically; no other change is needed.
+SNAP
+VOOG
+LYFT
+FZILX
+SPRY
